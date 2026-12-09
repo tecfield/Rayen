@@ -5,9 +5,9 @@ This directory holds a symbolic (Dolev-Yao) model of the Rayen handshake, checke
 
 > **Status:** a symbolic model of the handshake core. It is **not** a computational proof, it is
 > **not** a proof about any implementation, and it has not been independently reviewed.
-> A Tamarin model is not provided yet: it could not be run in this environment. Scenarios 07-08 and
-> 09-13 cover leaf-state and identity-hiding questions in ProVerif as far as ProVerif allows, and one
-> result (atomic leaf claim) is inconclusive and needs Tamarin.
+> A Tamarin model of the one-time leaf state is in [`tamarin/`](tamarin/) (run by GitHub Actions, see
+> `.github/workflows/tamarin.yml`). It settles the one result ProVerif could not: with an atomic claim a
+> leaf signs at most once. Identity hiding (D7) is ProVerif-only for now.
 
 ## Files
 
@@ -28,7 +28,8 @@ This directory holds a symbolic (Dolev-Yao) model of the Rayen handshake, checke
 | `11-identity-hiding-both-kems-broken-control.pv` | Negative control for 09/10: both KEMs broken |
 | `12-identity-hiding-active-limit.pv` | Attacker plays the client. Documents that D7 is passive only |
 | `13-identity-leak-confirmation.pv` | Reachability check that confirms the leak behind 11 and 12 |
-| `run-all.ps1` | Runs every scenario (with the right libraries) and prints the `RESULT` lines |
+| `run-all.ps1` | Runs every ProVerif scenario (with the right libraries) and prints the `RESULT` lines |
+| `tamarin/rayen-leaf-state.spthy` | Tamarin model of the one-time leaf state: atomic, racy and no-claim designs. Run by `.github/workflows/tamarin.yml` (Docker image `protocolresearch/tamarin`) |
 
 ## Running
 
@@ -93,7 +94,23 @@ Property: a leaf never signs two different transcripts.
 |---|---|---|
 | Racy: check used-flag, then set it | **false** (attack found) | Two replicas can pass the check before either sets the flag (TOCTOU) |
 | No used-flag (rollback, shared leaf) | **false** (attack found) | Reuse is possible |
-| Atomic claim (single-winner compare-and-set) | **cannot be proved** | Inconclusive, see limitation 12 |
+| Atomic claim (single-winner compare-and-set) | **cannot be proved** | Inconclusive in ProVerif, see limitation 12. **Verified in Tamarin** (below) |
+
+### Tamarin results (`tamarin/rayen-leaf-state.spthy`, Tamarin 1.13.0)
+
+The leaf store is modelled with linear facts, so a claimed leaf can be consumed by one signing step only.
+Results from the GitHub Actions run:
+
+| Lemma | Result |
+|---|---|
+| `one_time_atomic` (atomic claim: a leaf signs at most once) | **verified** |
+| `leaf_key_secret_atomic` (attacker never learns an unused leaf key) | **verified** |
+| `one_time_racy` (check-then-set) | **falsified**, trace found (expected) |
+| `one_time_noclaim` (no used-flag) | **falsified**, trace found (expected) |
+| `atomic_executable`, `racy_executable`, `noclaim_executable` | verified (sanity: the designs can sign) |
+
+The model treats the claim as atomic and WOTS+ as an ideal signature. That the real leaf store provides
+an atomic claim, including across crashes and replicas, remains an implementation obligation.
 
 ### Identity-hiding results (scenarios 09-13)
 
@@ -156,10 +173,9 @@ Read these before relying on the results.
 10. **Bounded scope.** Unbounded sessions are handled by ProVerif's abstraction. A "true" result is a
     proof in the model. A "false" result may be a real attack or an over-approximation artifact, so
     each one was checked against the attack trace.
-11. **No Tamarin model.** Tamarin could not be run in the authoring environment (no WSL, Docker,
-    Maude or Haskell). It remains the right tool for the stateful questions below.
+11. **Tamarin covers only the leaf state.** `tamarin/` proves the atomic claim, but identity hiding (D7)
+    has no Tamarin equivalence model yet.
 12. **ProVerif cannot prove one-time use.** Its Horn-clause abstraction treats state and private
     channel messages as replicable, so it cannot count "exactly once". It finds the attacks on the
     racy and no-claim designs, but returns "cannot be proved" for the atomic claim and for an honest
-    end-to-end WOTS+ run. Proving that an atomic claim gives each leaf at most one signature needs
-    linear facts (Tamarin) or an implementation-level argument.
+    end-to-end WOTS+ run. The atomic-claim result is decided by the Tamarin model.

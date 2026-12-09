@@ -1,0 +1,109 @@
+/*
+  Rayen: one-time leaf state (assumption A7), Tamarin model.
+
+  A leaf is a one-time signing key. The property is that a leaf never signs
+  two different messages (transcripts). Linear facts model the shared leaf
+  store: a fact is consumed by exactly one rule instance, so two replicas
+  cannot both use it.
+
+  Three signer designs, each with its own leaf store:
+
+    atomic  - Claim consumes LeafFresh and produces LeafClaimed; Sign consumes
+              LeafClaimed. Models a single-winner compare-and-set. EXPECTED:
+              one_time_atomic is verified.
+    racy    - replicas "check, then set" as separate steps: Check reads the
+              flag without consuming it. EXPECTED: one_time_racy is falsified.
+    noclaim - no used-flag, the leaf can be signed with again (rollback).
+              EXPECTED: one_time_noclaim is falsified.
+
+  Rollback of the atomic store (restoring an old LeafFresh) is deliberately
+  not modelled: it is the same as the noclaim design.
+*/
+
+theory RayenLeafState
+begin
+
+builtins: signing
+
+/* ---------- design 1: atomic claim ---------- */
+
+rule ProvisionAtomic:
+  [ Fr(~l) ]
+  --[ ProvisionedAtomic(~l) ]->
+  [ LeafFreshA(~l), Out(pk(~l)) ]
+
+rule ClaimAtomic:
+  [ LeafFreshA(l) ]
+  --[ ClaimedAtomic(l) ]->
+  [ LeafClaimedA(l) ]
+
+rule SignAtomic:
+  [ LeafClaimedA(l), In(t) ]
+  --[ SignedAtomic(l, t) ]->
+  [ Out(sign(t, l)) ]
+
+/* ---------- design 2: racy check-then-set ---------- */
+
+rule ProvisionRacy:
+  [ Fr(~l) ]
+  --[ ProvisionedRacy(~l) ]->
+  [ LeafFreshR(~l), Out(pk(~l)) ]
+
+// Reads the flag but does not consume it: the "check" step.
+rule CheckRacy:
+  [ LeafFreshR(l) ]
+  --[ CheckedRacy(l) ]->
+  [ LeafFreshR(l), CheckedOk(l) ]
+
+rule SignRacy:
+  [ CheckedOk(l), In(t) ]
+  --[ SignedRacy(l, t) ]->
+  [ Out(sign(t, l)) ]
+
+/* ---------- design 3: no used-flag ---------- */
+
+rule ProvisionNoClaim:
+  [ Fr(~l) ]
+  --[ ProvisionedNoClaim(~l) ]->
+  [ LeafStoreN(~l), Out(pk(~l)) ]
+
+rule SignNoClaim:
+  [ LeafStoreN(l), In(t) ]
+  --[ SignedNoClaim(l, t) ]->
+  [ LeafStoreN(l), Out(sign(t, l)) ]
+
+/* ---------- lemmas ---------- */
+
+// Sanity: each design can actually sign.
+lemma atomic_executable:
+  exists-trace
+  "Ex l t #i. SignedAtomic(l, t) @ i"
+
+lemma racy_executable:
+  exists-trace
+  "Ex l t #i. SignedRacy(l, t) @ i"
+
+lemma noclaim_executable:
+  exists-trace
+  "Ex l t #i. SignedNoClaim(l, t) @ i"
+
+// Main result: with an atomic claim a leaf signs at most one message.
+lemma one_time_atomic:
+  "All l t1 t2 #i #j.
+     SignedAtomic(l, t1) @ i & SignedAtomic(l, t2) @ j ==> #i = #j"
+
+// Control: check-then-set violates one-time use (expected: falsified).
+lemma one_time_racy:
+  "All l t1 t2 #i #j.
+     SignedRacy(l, t1) @ i & SignedRacy(l, t2) @ j ==> #i = #j"
+
+// Control: no flag at all violates one-time use (expected: falsified).
+lemma one_time_noclaim:
+  "All l t1 t2 #i #j.
+     SignedNoClaim(l, t1) @ i & SignedNoClaim(l, t2) @ j ==> #i = #j"
+
+// The attacker cannot learn an unused leaf signing key.
+lemma leaf_key_secret_atomic:
+  "All l #i. ProvisionedAtomic(l) @ i ==> not (Ex #j. K(l) @ j)"
+
+end

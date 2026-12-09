@@ -509,7 +509,7 @@ Leaf-state and identity-hiding checks (scenarios 07-13):
 |---|---|---|
 | Leaf claim by racy check-then-set | attack found | TOCTOU race lets two replicas sign with one leaf |
 | Leaf with no used-flag (rollback, shared leaf) | attack found | Reuse is possible |
-| Leaf claim by atomic compare-and-set | **inconclusive** in ProVerif | Cannot prove "exactly once", needs Tamarin or an implementation-level argument |
+| Leaf claim by atomic compare-and-set | **inconclusive** in ProVerif, **verified** in Tamarin | Tamarin's linear facts prove a leaf signs at most once (`formal/tamarin/`) |
 | Identity hiding (D7), passive attacker | holds | Epoch cert and leaf are not distinguishable on the wire |
 | Identity hiding, passive, ML-KEM broken | holds | HQC alone still hides the identity |
 | Identity hiding, passive, **both** KEMs broken | fails (expected) | The epoch id is recovered (confirmed by a reachability check) |
@@ -522,12 +522,14 @@ What this does and does not show:
 - **It confirms** the documented limitation of D6: stolen unused leaves allow server impersonation within
   the batch and epoch window. Nonce binding does not prevent it.
 - **It shows** that the claim-before-sign rule (A7) is necessary and that a non-atomic claim is not
-  enough: racy and flag-less designs are broken. It does **not** prove that an atomic claim is
-  sufficient, because ProVerif cannot reason about exactly-once state.
+  enough: racy and flag-less designs are broken in both ProVerif and Tamarin. Tamarin (1.13.0, linear
+  facts for the leaf store) also **proves** that with an atomic claim a leaf signs at most one
+  message, and that the unused leaf key stays secret. ProVerif alone could not decide this.
 - **It does not cover** D4 (rekeying), D8 as a separate query, computational bounds, Merkle-path forgery,
-  traffic analysis, or any implementation.
-- **A Tamarin model is not provided yet.** It could not be run in the authoring environment. Tamarin is
-  still needed for the linear one-time-leaf state and for a stronger equivalence analysis of D7.
+  traffic analysis, or any implementation. The Tamarin model abstracts WOTS+ as an ideal signature
+  and assumes the claim operation really is atomic; ensuring that is an implementation obligation.
+- **Not yet done in Tamarin:** identity hiding (D7) as an observational-equivalence (`diff`) model.
+  D7 is covered by the ProVerif scenarios 09-13 only.
 
 This is evidence, not proof of security. Independent cryptographic review is still required.
 
@@ -616,8 +618,9 @@ on the order of hours. Epoch building is embarrassingly parallel.
 ## 17. Open questions
 
 1. Extend formal verification: the ProVerif models in `formal/` cover the handshake core, leaf-reuse
-   attacks and passive identity hiding. Still open are a Tamarin model that proves the atomic
-   one-time-leaf claim sufficient, rekeying (D4), and a computational proof.
+   attacks and passive identity hiding, and the Tamarin model in `formal/tamarin/` proves the atomic
+   one-time-leaf claim. Still open are identity hiding as a Tamarin equivalence model, rekeying (D4), and
+   a computational proof.
 2. Optimal batch size and refresh protocol between the epoch builder and servers.
 3. Safe multi-replica leaf allocation without a central bottleneck.
 4. Whether an equivocation-proof gossip mechanism is practical at scale.
@@ -631,7 +634,8 @@ on the order of hours. Epoch building is embarrassingly parallel.
 
 - [x] Formal threat model and security definitions (section 3)
 - [x] ProVerif model of the handshake core, leaf reuse and passive identity hiding (`formal/`, section 12.1)
-- [ ] Tamarin model (linear one-time leaf state: atomic claim sufficiency; stronger D7 analysis)
+- [x] Tamarin model of the one-time leaf state (atomic claim proven, racy and flag-less designs broken; `formal/tamarin/`)
+- [ ] Tamarin equivalence model for identity hiding (D7; currently ProVerif only)
 - [ ] Reference implementation (Rust) of key schedule and leaf signing
 - [ ] Test vectors
 - [ ] Benchmarks (handshake size and latency; server CPU)
