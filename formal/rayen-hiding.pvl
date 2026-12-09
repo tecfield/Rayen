@@ -1,0 +1,68 @@
+(* ======================================================================
+   Rayen v0 - identity-hiding biprocesses (definition D7), ProVerif 2.05
+
+   Load with:
+     proverif -lib rayen-common.pvl -lib rayen-hiding.pvl <scenario>.pv
+
+   The server picks between two identities (epoch certificate + leaf). The
+   biprocess swaps them with choice[]; ProVerif checks observational
+   equivalence, i.e. the attacker cannot tell which one was used.
+
+   The epoch certificates are PUBLIC (the transparency log publishes them),
+   so the attacker knows both and only the choice is hidden.
+   ====================================================================== *)
+
+(* Passive attacker: it observes every handshake message on the network but
+   neither injects nor modifies anything. Client and server are collapsed
+   into one process that publishes the messages. *)
+let PassiveSession(sn: bitstring, ecert1: bitstring, eid1: bitstring,
+                   ecert2: bitstring, eid2: bitstring) =
+  new l1: bitstring; new l2: bitstring;
+  new skA: bitstring; new skB: bitstring; new nc: bitstring;
+  new r1: bitstring; new r2: bitstring; new ns: bitstring;
+  let ek1 = kapk(skA) in
+  let ek2 = kbpk(skB) in
+  let ctA = kact(ek1, r1) in
+  let ctB = kbct(ek2, r2) in
+  let ssA = kass(ek1, r1) in
+  let ssB = kbss(ek2, r2) in
+  let h1 = h((suiteA, nc, ek1, ek2, ns, ctA, ctB)) in
+  let hs = hkext(ssA, ssB, suiteA) in
+  let khc = hkexp(hs, lblhsc, h1) in
+  let khs = hkexp(hs, lblhss, h1) in
+  let kfc = hkexp(hs, lblfinc, none) in
+  let kfs = hkexp(hs, lblfins, none) in
+  let sig1 = lsign((lblauth, suiteA, eid1, h1), l1) in
+  let sig2 = lsign((lblauth, suiteA, eid2, h1), l2) in
+  let body = choice[(ecert1, eid1, lpkof(l1), sig1),
+                    (ecert2, eid2, lpkof(l2), sig2)] in
+  let fs = mac(kfs, h((h1, body))) in
+  let h2 = h((h1, body, fs)) in
+  out(c, (suiteA, nc, ek1, ek2));
+  out(c, (suiteA, ns, ctA, ctB));
+  out(c, senc((body, fs), khs));
+  out(c, senc(mac(kfc, h2), khc)).
+
+(* Active attacker: it chooses the ClientHello, so it plays the client and
+   knows its own ephemeral secret keys. D7 is NOT expected to hold here. *)
+let ActiveServer(sn: bitstring, ecert1: bitstring, eid1: bitstring,
+                 ecert2: bitstring, eid2: bitstring) =
+  new l1: bitstring; new l2: bitstring;
+  in(c, (suite: bitstring, nc: bitstring, ek1: bitstring, ek2: bitstring));
+  if suite = suiteA then
+  new r1: bitstring; new r2: bitstring; new ns: bitstring;
+  let ctA = kact(ek1, r1) in
+  let ctB = kbct(ek2, r2) in
+  let ssA = kass(ek1, r1) in
+  let ssB = kbss(ek2, r2) in
+  let h1 = h((suiteA, nc, ek1, ek2, ns, ctA, ctB)) in
+  let hs = hkext(ssA, ssB, suiteA) in
+  let khs = hkexp(hs, lblhss, h1) in
+  let kfs = hkexp(hs, lblfins, none) in
+  let sig1 = lsign((lblauth, suiteA, eid1, h1), l1) in
+  let sig2 = lsign((lblauth, suiteA, eid2, h1), l2) in
+  let body = choice[(ecert1, eid1, lpkof(l1), sig1),
+                    (ecert2, eid2, lpkof(l2), sig2)] in
+  let fs = mac(kfs, h((h1, body))) in
+  out(c, (suiteA, ns, ctA, ctB));
+  out(c, senc((body, fs), khs)).

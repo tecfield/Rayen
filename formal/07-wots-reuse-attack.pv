@@ -1,0 +1,30 @@
+(* Scenario 07 - NEGATIVE CONTROL: leaf reuse (assumption A7 violated).
+   Adds a WOTS+ forgery capability to the attacker: given valid signatures on
+   two DIFFERENT messages under the same leaf key, the attacker can sign any
+   message. The same leaf is provisioned to several server sessions (replicas
+   sharing state, rollback after a crash).
+   Expected: authentication FAILS and secrets leak. This shows that the
+   one-time-use discipline is load-bearing; scenario 08 then examines which
+   claim designs actually enforce it.
+   (The positive counterpart, "leaf use enforced, therefore authentication
+   holds", could not be established in ProVerif; see formal/README.md.) *)
+
+free sn: bitstring.
+
+fun wotsforge(bitstring, bitstring, bitstring, bitstring, bitstring): bitstring
+reduc forall m: bitstring, k: bitstring, x: bitstring;
+  wotsforge(m, lsign(m, k), m, lsign(m, k), x) = m
+otherwise forall m1: bitstring, m2: bitstring, k: bitstring, x: bitstring;
+  wotsforge(m1, lsign(m1, k), m2, lsign(m2, k), x) = lsign(x, k).
+
+query nc, ek1, ek2, ns, c1, c2, lp, su, name: bitstring;
+  inj-event(ClientAccept(name, su, nc, ek1, ek2, ns, c1, c2, lp)) ==>
+  inj-event(ServerSigned(name, su, nc, ek1, ek2, ns, c1, c2, lp)).
+
+query attacker(secC).
+
+process
+  new rsk: bitstring;
+  let rpk = rpkof(rsk) in
+  out(c, rpk);
+  ( !EpochLeafReuse(rsk, sn) | !Server(sn) | !Client(sn, rpk) )

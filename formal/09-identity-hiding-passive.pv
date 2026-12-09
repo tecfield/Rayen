@@ -1,0 +1,18 @@
+(* Scenario 09 - identity hiding against a PASSIVE attacker (definition D7).
+   The server uses one of two public epochs (and a fresh leaf of it). The
+   attacker records the handshake and tries to tell which. The leaf, the Merkle
+   data and the epoch certificate travel encrypted under the handshake key.
+   Expected: observational equivalence holds. *)
+
+free sn: bitstring.
+
+process
+  new rsk: bitstring;
+  let rpk = rpkof(rsk) in
+  out(c, rpk);
+  new eid1: bitstring; new root1: bitstring;
+  new eid2: bitstring; new root2: bitstring;
+  let ecert1 = rsign((sn, eid1, root1), rsk) in
+  let ecert2 = rsign((sn, eid2, root2), rsk) in
+  out(c, (ecert1, ecert2));
+  !PassiveSession(sn, ecert1, eid1, ecert2, eid2)

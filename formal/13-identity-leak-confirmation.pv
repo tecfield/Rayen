@@ -1,0 +1,46 @@
+(* Scenario 13 - direct leak confirmation for scenarios 11 and 12.
+   ProVerif's diff-equivalence answer "cannot be proved" is not by itself a
+   demonstrated attack, so this plain-process reachability check shows the
+   concrete leak of the server's epoch id:
+     eidP - passive session, both KEMs broken      -> leaks (query false)
+     eidA - session with an active attacker client -> leaks (query false)
+   Without the break destructors eidP stays secret (verified separately by
+   scenarios 09 and 10 and by removing the two reduc lines). *)
+
+free sn: bitstring.
+
+reduc forall ek: bitstring, r: bitstring; breakA(kact(ek, r)) = kass(ek, r).
+reduc forall ek: bitstring, r: bitstring; breakB(kbct(ek, r)) = kbss(ek, r).
+free eidP, eidA: bitstring [private].
+query attacker(eidP).
+query attacker(eidA).
+
+let PassivePlain(eid: bitstring) =
+  new l: bitstring; new skA: bitstring; new skB: bitstring; new nc: bitstring;
+  new r1: bitstring; new r2: bitstring; new ns: bitstring;
+  let ek1 = kapk(skA) in let ek2 = kbpk(skB) in
+  let ctA = kact(ek1, r1) in let ctB = kbct(ek2, r2) in
+  let h1 = h((suiteA, nc, ek1, ek2, ns, ctA, ctB)) in
+  let hs = hkext(kass(ek1, r1), kbss(ek2, r2), suiteA) in
+  let khs = hkexp(hs, lblhss, h1) in
+  let kfs = hkexp(hs, lblfins, none) in
+  let body = (eid, lpkof(l), lsign((lblauth, suiteA, eid, h1), l)) in
+  out(c, (suiteA, nc, ek1, ek2));
+  out(c, (suiteA, ns, ctA, ctB));
+  out(c, senc((body, mac(kfs, h((h1, body)))), khs)).
+
+let ActivePlain(eid: bitstring) =
+  new l: bitstring;
+  in(c, (suite: bitstring, nc: bitstring, ek1: bitstring, ek2: bitstring));
+  if suite = suiteA then
+  new r1: bitstring; new r2: bitstring; new ns: bitstring;
+  let ctA = kact(ek1, r1) in let ctB = kbct(ek2, r2) in
+  let h1 = h((suiteA, nc, ek1, ek2, ns, ctA, ctB)) in
+  let hs = hkext(kass(ek1, r1), kbss(ek2, r2), suiteA) in
+  let khs = hkexp(hs, lblhss, h1) in
+  let kfs = hkexp(hs, lblfins, none) in
+  let body = (eid, lpkof(l), lsign((lblauth, suiteA, eid, h1), l)) in
+  out(c, (suiteA, ns, ctA, ctB));
+  out(c, senc((body, mac(kfs, h((h1, body)))), khs)).
+
+process !PassivePlain(eidP) | !ActivePlain(eidA)

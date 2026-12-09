@@ -491,7 +491,7 @@ signatures.
 ### 12.1 Formal verification status
 
 A symbolic ProVerif 2.05 model lives in [`formal/`](formal/README.md). It checks the handshake core
-against the definitions in section 3.4. Results (two identical runs):
+against the definitions in section 3.4 (ProVerif 2.05, `formal\run-all.ps1`). Results:
 
 | Scenario | Authentication (D1) | `secC` / `secS` (D2) | Reading |
 |---|---|---|---|
@@ -501,17 +501,33 @@ against the definitions in section 3.4. Results (two identical runs):
 | **Both** KEMs broken (negative control) | holds | **fail** (expected) | Model is sensitive, the dual KEM is what protects secrecy |
 | Root and used leaves leaked after the session | holds | hold | Forward secrecy (D3) |
 | Unused leaves stolen before the session | **fails** (expected) | client data **fails** | Confirms the residual risk of section 13 |
+| Same one-time leaf signs several transcripts | **fails** (expected) | client data **fails** | WOTS+ reuse enables forgery, so A7 is load-bearing |
+
+Leaf-state and identity-hiding checks (scenarios 07-13):
+
+| Check | Result | Reading |
+|---|---|---|
+| Leaf claim by racy check-then-set | attack found | TOCTOU race lets two replicas sign with one leaf |
+| Leaf with no used-flag (rollback, shared leaf) | attack found | Reuse is possible |
+| Leaf claim by atomic compare-and-set | **inconclusive** in ProVerif | Cannot prove "exactly once", needs Tamarin or an implementation-level argument |
+| Identity hiding (D7), passive attacker | holds | Epoch cert and leaf are not distinguishable on the wire |
+| Identity hiding, passive, ML-KEM broken | holds | HQC alone still hides the identity |
+| Identity hiding, passive, **both** KEMs broken | fails (expected) | The epoch id is recovered (confirmed by a reachability check) |
+| Identity hiding, active attacker as client | fails (expected) | D7 is passive only, as stated in section 3.4 |
 
 What this does and does not show:
 
-- **It supports** D1, D2, D3 and, through agreement on the suite, D5, *in the symbolic model*.
+- **It supports** D1, D2, D3 and, through agreement on the suite, D5, *in the symbolic model*. It also
+  supports passive D7, including with one KEM family broken.
 - **It confirms** the documented limitation of D6: stolen unused leaves allow server impersonation within
   the batch and epoch window. Nonce binding does not prevent it.
-- **It does not cover** D4 (rekeying), D7 (identity hiding), D8 as a separate query, computational bounds,
-  WOTS+ one-time-use enforcement (assumption A7 is built into the model), Merkle-path forgery, or any
-  implementation.
-- **A Tamarin model is not provided yet.** Tamarin is the better tool for the stateful one-time-leaf
-  discipline and for observational equivalence (D7).
+- **It shows** that the claim-before-sign rule (A7) is necessary and that a non-atomic claim is not
+  enough: racy and flag-less designs are broken. It does **not** prove that an atomic claim is
+  sufficient, because ProVerif cannot reason about exactly-once state.
+- **It does not cover** D4 (rekeying), D8 as a separate query, computational bounds, Merkle-path forgery,
+  traffic analysis, or any implementation.
+- **A Tamarin model is not provided yet.** It could not be run in the authoring environment. Tamarin is
+  still needed for the linear one-time-leaf state and for a stronger equivalence analysis of D7.
 
 This is evidence, not proof of security. Independent cryptographic review is still required.
 
@@ -599,9 +615,9 @@ on the order of hours. Epoch building is embarrassingly parallel.
 
 ## 17. Open questions
 
-1. Extend formal verification: the ProVerif model of the handshake core is in `formal/`. Still open are a
-   Tamarin model of the stateful one-time-leaf discipline, identity hiding (D7), rekeying (D4), and a
-   computational proof.
+1. Extend formal verification: the ProVerif models in `formal/` cover the handshake core, leaf-reuse
+   attacks and passive identity hiding. Still open are a Tamarin model that proves the atomic
+   one-time-leaf claim sufficient, rekeying (D4), and a computational proof.
 2. Optimal batch size and refresh protocol between the epoch builder and servers.
 3. Safe multi-replica leaf allocation without a central bottleneck.
 4. Whether an equivocation-proof gossip mechanism is practical at scale.
@@ -614,8 +630,8 @@ on the order of hours. Epoch building is embarrassingly parallel.
 ## 18. Roadmap
 
 - [x] Formal threat model and security definitions (section 3)
-- [x] ProVerif model of the handshake core (`formal/`, section 12.1)
-- [ ] Tamarin model (stateful leaf use, identity hiding)
+- [x] ProVerif model of the handshake core, leaf reuse and passive identity hiding (`formal/`, section 12.1)
+- [ ] Tamarin model (linear one-time leaf state: atomic claim sufficiency; stronger D7 analysis)
 - [ ] Reference implementation (Rust) of key schedule and leaf signing
 - [ ] Test vectors
 - [ ] Benchmarks (handshake size and latency; server CPU)

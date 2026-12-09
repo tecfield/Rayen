@@ -5,20 +5,30 @@ This directory holds a symbolic (Dolev-Yao) model of the Rayen handshake, checke
 
 > **Status:** a symbolic model of the handshake core. It is **not** a computational proof, it is
 > **not** a proof about any implementation, and it has not been independently reviewed.
-> A Tamarin model is not provided yet.
+> A Tamarin model is not provided yet: it could not be run in this environment. Scenarios 07-08 and
+> 09-13 cover leaf-state and identity-hiding questions in ProVerif as far as ProVerif allows, and one
+> result (atomic leaf claim) is inconclusive and needs Tamarin.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `rayen-common.pvl` | Shared library: KEM / signature / KDF / AEAD models, Merkle membership, Server and Client processes, epoch-builder variants |
+| `rayen-common.pvl` | Shared library: KEM / signature / KDF / AEAD models, Merkle membership, Server and Client processes, epoch-builder variants, reusable-leaf variants |
+| `rayen-hiding.pvl` | Biprocess macros for identity hiding (`PassiveSession`, `ActiveServer`), loaded together with the common library |
 | `01-baseline.pv` | All primitives secure. Expect authentication and secrecy to hold |
 | `02-lattice-kem-broken.pv` | ML-KEM-style KEM broken (attacker can decapsulate). HQC-style KEM still secure |
 | `03-code-kem-broken.pv` | HQC-style KEM broken. ML-KEM-style KEM still secure |
 | `04-both-kems-broken-control.pv` | Negative control: both KEMs broken. Secrecy must fail, proving the model is sensitive |
 | `05-forward-secrecy.pv` | Root key and all used leaf secrets leak after the handshake (phase 1) |
 | `06-stolen-leaves.pv` | Attacker steals unused leaf secrets before the handshake (documented residual risk) |
-| `run-all.ps1` | Runs every scenario and prints the `RESULT` lines |
+| `07-wots-reuse-attack.pv` | Negative control: the same one-time leaf signs several transcripts, attacker can forge (assumption A7 violated) |
+| `08-leaf-claim-discipline.pv` | Standalone. Racy check-then-set and no-claim leaf designs versus an atomic claim |
+| `09-identity-hiding-passive.pv` | Identity hiding (D7) against a passive attacker, diff-equivalence |
+| `10-identity-hiding-lattice-broken.pv` | Same, ML-KEM broken |
+| `11-identity-hiding-both-kems-broken-control.pv` | Negative control for 09/10: both KEMs broken |
+| `12-identity-hiding-active-limit.pv` | Attacker plays the client. Documents that D7 is passive only |
+| `13-identity-leak-confirmation.pv` | Reachability check that confirms the leak behind 11 and 12 |
+| `run-all.ps1` | Runs every scenario (with the right libraries) and prints the `RESULT` lines |
 
 ## Running
 
@@ -28,6 +38,10 @@ This directory holds a symbolic (Dolev-Yao) model of the Rayen handshake, checke
 
 # or a single scenario:
 proverif -lib rayen-common.pvl 01-baseline.pv
+# identity-hiding scenarios (09-12) need both libraries:
+proverif -lib rayen-common.pvl -lib rayen-hiding.pvl 09-identity-hiding-passive.pv
+# 08 is standalone (no -lib):
+proverif 08-leaf-claim-discipline.pv
 ```
 
 Read the output as `RESULT <query> is true|false`. For reachability queries (`not event(E)`),
@@ -69,6 +83,32 @@ Verified with ProVerif 2.05, two independent runs, identical output.
 | 04 | **Both** KEMs broken (control) | true | **false** | **false** | Expected. Model is sensitive; dual KEM is the only thing providing secrecy |
 | 05 | Root + used leaves leaked later | true | true | true | Forward secrecy against long-term auth key compromise |
 | 06 | Unused leaves stolen first | **false** | **false** (client data) | true | Expected. Server impersonation is possible, see below |
+| 07 | Same leaf signs several transcripts | **false** | **false** (client data) | n/a | Expected. WOTS+ reuse lets the attacker forge, so A7 is load-bearing |
+
+### Leaf-state results (scenario 08)
+
+Property: a leaf never signs two different transcripts.
+
+| Signer design | Result | Meaning |
+|---|---|---|
+| Racy: check used-flag, then set it | **false** (attack found) | Two replicas can pass the check before either sets the flag (TOCTOU) |
+| No used-flag (rollback, shared leaf) | **false** (attack found) | Reuse is possible |
+| Atomic claim (single-winner compare-and-set) | **cannot be proved** | Inconclusive, see limitation 12 |
+
+### Identity-hiding results (scenarios 09-13)
+
+Observational equivalence of two server identities (two public epochs, one fresh leaf each).
+
+| # | Scenario | Result | Meaning |
+|---|---|---|---|
+| 09 | Passive attacker | equivalence **true** | The epoch cert, leaf key and Merkle data are not distinguishable on the wire |
+| 10 | Passive, ML-KEM broken | equivalence **true** | HQC alone still hides the identity |
+| 11 | Passive, both KEMs broken (control) | cannot be proved | Expected. Confirmed by 13: the epoch id is recovered |
+| 12 | Active attacker plays the client | cannot be proved | Expected. Confirmed by 13: the epoch id is recovered. D7 is passive only |
+| 13 | Leak confirmation (reachability) | `eidP` **false**, `eidA` **false** | Both leaks are real, not just ProVerif incompleteness |
+
+"Cannot be proved" is not by itself an attack, since ProVerif's equivalence check is incomplete.
+That is why scenario 13 exists.
 
 ### Finding: stolen unused leaves (scenario 06)
 
@@ -97,15 +137,18 @@ Read these before relying on the results.
 1. **Symbolic, not computational.** Primitives are ideal black boxes. No concrete security bounds.
 2. **KEM IND-CCA only through equations.** Decapsulation failure, ciphertext malleability and
    implicit rejection are not modelled.
-3. **Ideal signatures.** Unforgeability is assumed. **WOTS+ one-time-key reuse is not modelled**:
-   each leaf signs at most once by construction (fresh name per leaf). The claim-before-sign
-   discipline must be proven in the implementation or in a separate state-machine model.
+3. **Ideal signatures.** Unforgeability is assumed, except in scenario 07 where a WOTS+ forgery
+   destructor models reuse. In scenarios 01-06 each leaf signs at most once by construction (fresh
+   name per leaf), so the claim-before-sign discipline (A7) is an assumption there, examined only
+   partially in 07 and 08.
 4. **Merkle path abstracted** as a private membership table. Path-forgery and second-preimage
    attacks on the tree are not covered.
 5. **Provisioning is a private channel.** Delivery of leaves from the epoch builder to servers is
    assumed secure except in scenario 06.
 6. **Anonymous clients.** Mutual authentication is not part of v0.
-7. **Identity hiding is not queried.** Only secrecy and authentication properties are checked.
+7. **Identity hiding covers a passive attacker only**, with two public epochs and one handshake
+   shape. Traffic analysis (sizes, timing), the transparency log and session resumption are not
+   modelled.
 8. **Downgrade resistance is implied, not separately tested.** Agreement includes the suite, so a
    downgraded session would break the injective-agreement query, and scenario 02/03 pass. There
    is no dedicated negative control.
@@ -113,5 +156,10 @@ Read these before relying on the results.
 10. **Bounded scope.** Unbounded sessions are handled by ProVerif's abstraction. A "true" result is a
     proof in the model. A "false" result may be a real attack or an over-approximation artifact, so
     each one was checked against the attack trace.
-11. **No Tamarin model.** Tamarin supports stronger reasoning about state (one-time leaf use) and
-    equivalence, and is the natural next step.
+11. **No Tamarin model.** Tamarin could not be run in the authoring environment (no WSL, Docker,
+    Maude or Haskell). It remains the right tool for the stateful questions below.
+12. **ProVerif cannot prove one-time use.** Its Horn-clause abstraction treats state and private
+    channel messages as replicable, so it cannot count "exactly once". It finds the attacks on the
+    racy and no-claim designs, but returns "cannot be proved" for the atomic claim and for an honest
+    end-to-end WOTS+ run. Proving that an atomic claim gives each leaf at most one signature needs
+    linear facts (Tamarin) or an implementation-level argument.

@@ -9,8 +9,16 @@
 param([string]$ProVerif = 'proverif')
 
 $here = $PSScriptRoot
-Get-ChildItem $here -Filter '0*.pv' | Sort-Object Name | ForEach-Object {
+$common = Join-Path $here 'rayen-common.pvl'
+$hiding = Join-Path $here 'rayen-hiding.pvl'
+Get-ChildItem (Join-Path $here '[0-9][0-9]-*.pv') | Sort-Object Name | ForEach-Object {
     Write-Host "=== $($_.Name)" -ForegroundColor Cyan
-    $out = & $ProVerif -lib (Join-Path $here 'rayen-common.pvl') $_.FullName 2>&1
+    # 08 is standalone; 09-12 are biprocesses that need the hiding library too
+    $libs = switch -Regex ($_.Name) {
+        '^08-'          { @() }
+        '^(09|10|11|12)-' { @('-lib', $common, '-lib', $hiding) }
+        default         { @('-lib', $common) }
+    }
+    $out = & $ProVerif @libs $_.FullName 2>&1
     $out | Where-Object { $_ -match '^RESULT' } | ForEach-Object { Write-Host "  $_" }
 }

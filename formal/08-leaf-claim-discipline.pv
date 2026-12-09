@@ -1,0 +1,66 @@
+(* Scenario 08 - state machine of the one-time leaf (assumption A7).
+   Three signer designs, each with its own leaf, tagged in the event.
+   Property: a leaf never signs two different transcripts.
+
+   racy    - replicas "check used-flag, then set it" as two separate steps.
+             Two replicas can both pass the check before either sets the
+             flag (TOCTOU race). Expected: FAILS (attack found).
+   noclaim - replicas share the leaf with no used-flag at all (for example
+             after a crash/rollback to an older state). Expected: FAILS.
+   atomic  - replicas must first win an atomic claim (single-winner
+             compare-and-set / transaction). Modelled with a restriction:
+             Claim events for the same leaf must carry the same fresh id.
+             Expected result in theory: holds. In ProVerif 2.05 the result is
+             INCONCLUSIVE ("cannot be proved"): its Horn-clause abstraction
+             does not track linear state, so it can neither prove nor refute
+             exactly-once use. A stateful tool (Tamarin) is needed. *)
+
+free c: channel.
+free atomic, racy, noclaim: bitstring.
+
+fun lpkof(bitstring): bitstring.
+table used(bitstring).
+
+event Claim(bitstring, bitstring).        (* leaf_pk, fresh id of this claim *)
+event LeafSigned(bitstring, bitstring, bitstring).   (* design, leaf_pk, transcript *)
+
+(* atomic claim: no leaf can be claimed twice *)
+restriction lp: bitstring, i1: bitstring, i2: bitstring;
+  event(Claim(lp, i1)) && event(Claim(lp, i2)) ==> i1 = i2.
+
+query lp, t1, t2: bitstring;
+  event(LeafSigned(atomic, lp, t1)) && event(LeafSigned(atomic, lp, t2)) ==> t1 = t2.
+query lp, t1, t2: bitstring;
+  event(LeafSigned(racy, lp, t1)) && event(LeafSigned(racy, lp, t2)) ==> t1 = t2.
+query lp, t1, t2: bitstring;
+  event(LeafSigned(noclaim, lp, t1)) && event(LeafSigned(noclaim, lp, t2)) ==> t1 = t2.
+
+(* sanity: a leaf can sign at all in each design *)
+query lp, t: bitstring; event(LeafSigned(atomic, lp, t)).
+query lp, t: bitstring; event(LeafSigned(racy, lp, t)).
+query lp, t: bitstring; event(LeafSigned(noclaim, lp, t)).
+
+let SignerAtomic(l: bitstring) =
+  new claimid: bitstring;
+  event Claim(lpkof(l), claimid);
+  in(c, t: bitstring);
+  event LeafSigned(atomic, lpkof(l), t);
+  0.
+
+let SignerRacy(l: bitstring) =
+  get used(=lpkof(l)) in 0
+  else
+    insert used(lpkof(l));
+    in(c, t: bitstring);
+    event LeafSigned(racy, lpkof(l), t);
+    0.
+
+let SignerNoClaim(l: bitstring) =
+  in(c, t: bitstring);
+  event LeafSigned(noclaim, lpkof(l), t);
+  0.
+
+process
+    ( new l1: bitstring; !SignerAtomic(l1) )
+  | ( new l2: bitstring; !SignerRacy(l2) )
+  | ( new l3: bitstring; !SignerNoClaim(l3) )

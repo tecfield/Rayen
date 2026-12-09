@@ -102,6 +102,20 @@ let LeafStolen(eid: bitstring, root: bitstring, ecert: bitstring) =
   insert member(root, lpkof(l));
   out(c, l).
 
+(* BROKEN leaf discipline (violates assumption A7): the same leaf is handed to
+   any number of server sessions, as happens with replicas sharing state or a
+   rollback after a crash. Used only by the negative-control scenarios. *)
+let LeafReusable(eid: bitstring, root: bitstring, ecert: bitstring) =
+  new l: bitstring;
+  insert member(root, lpkof(l));
+  !out(chb, (eid, root, ecert, l)).
+
+let EpochLeafReuse(rsk: bitstring, sn: bitstring) =
+  new eid: bitstring; new root: bitstring;
+  let ecert = rsign((sn, eid, root), rsk) in
+  out(c, ecert);
+  !LeafReusable(eid, root, ecert).
+
 let EpochHonest(rsk: bitstring, sn: bitstring) =
   new eid: bitstring; new root: bitstring;
   let ecert = rsign((sn, eid, root), rsk) in
