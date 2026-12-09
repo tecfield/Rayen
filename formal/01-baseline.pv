@@ -1,0 +1,24 @@
+(* Scenario 01 - baseline: honest epoch builder, no compromise.
+   Expected: server authentication (injective agreement, incl. suite and
+   transcript values) holds; application secrets stay secret; the protocol
+   is executable (reachability queries are reported as "false"). *)
+
+free sn: bitstring.     (* public server name *)
+
+query nc, ek1, ek2, ns, c1, c2, lp, su, name: bitstring;
+  inj-event(ClientAccept(name, su, nc, ek1, ek2, ns, c1, c2, lp)) ==>
+  inj-event(ServerSigned(name, su, nc, ek1, ek2, ns, c1, c2, lp)).
+
+query attacker(secC).
+query attacker(secS).
+
+(* sanity: these events must be reachable, otherwise the results are vacuous *)
+query nc, ek1, ek2, ns, c1, c2, lp, su, name: bitstring;
+  event(ClientAccept(name, su, nc, ek1, ek2, ns, c1, c2, lp)).
+query x: bitstring; event(ServerDone(x)).
+
+process
+  new rsk: bitstring;
+  let rpk = rpkof(rsk) in
+  out(c, rpk);
+  ( !EpochHonest(rsk, sn) | !Server(sn) | !Client(sn, rpk) )
