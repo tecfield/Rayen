@@ -1,0 +1,21 @@
+(* Scenario 02 - the lattice KEM (ML-KEM) is completely broken.
+   Anyone can turn a kemA ciphertext into its shared secret.
+   Expected: secrecy still holds because HQC (kemB) contributes an
+   independent secret to the key schedule. Authentication is unaffected. *)
+
+free sn: bitstring.
+
+reduc forall ek: bitstring, r: bitstring; breakA(kact(ek, r)) = kass(ek, r).
+
+query nc, ek1, ek2, ns, c1, c2, lp, su, name: bitstring;
+  inj-event(ClientAccept(name, su, nc, ek1, ek2, ns, c1, c2, lp)) ==>
+  inj-event(ServerSigned(name, su, nc, ek1, ek2, ns, c1, c2, lp)).
+
+query attacker(secC).
+query attacker(secS).
+
+process
+  new rsk: bitstring;
+  let rpk = rpkof(rsk) in
+  out(c, rpk);
+  ( !EpochHonest(rsk, sn) | !Server(sn) | !Client(sn, rpk) )

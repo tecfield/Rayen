@@ -1,0 +1,22 @@
+(* Scenario 04 - NEGATIVE CONTROL: both KEMs broken.
+   Expected: secrecy FAILS. This proves the model is sensitive to the KEM
+   assumptions, i.e. the "holds" results in scenarios 01-03 and 05 are not
+   vacuous. Authentication is unaffected (it rests on hash-based signatures). *)
+
+free sn: bitstring.
+
+reduc forall ek: bitstring, r: bitstring; breakA(kact(ek, r)) = kass(ek, r).
+reduc forall ek: bitstring, r: bitstring; breakB(kbct(ek, r)) = kbss(ek, r).
+
+query attacker(secC).
+query attacker(secS).
+
+query nc, ek1, ek2, ns, c1, c2, lp, su, name: bitstring;
+  inj-event(ClientAccept(name, su, nc, ek1, ek2, ns, c1, c2, lp)) ==>
+  inj-event(ServerSigned(name, su, nc, ek1, ek2, ns, c1, c2, lp)).
+
+process
+  new rsk: bitstring;
+  let rpk = rpkof(rsk) in
+  out(c, rpk);
+  ( !EpochHonest(rsk, sn) | !Server(sn) | !Client(sn, rpk) )

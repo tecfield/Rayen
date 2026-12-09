@@ -1,0 +1,193 @@
+(* ======================================================================
+   Rayen v0 - symbolic (Dolev-Yao) model, shared library for ProVerif 2.05
+
+   Load with:  proverif -lib rayen-common.pvl <scenario>.pv
+
+   Modelling choices (see formal/README.md for what each one abstracts):
+   - All values are `bitstring`. Types are used only as comments.
+   - KEM = standard "encapsulation" model: the shared secret is derivable
+     only by decapsulating with the matching secret key or by knowing the
+     encapsulation randomness. Two independent KEMs: kemA (ML-KEM-768,
+     lattice) and kemB (HQC-128, code-based).
+   - Hash-based signatures (SLH-DSA root, WOTS+ leaf) are modelled as
+     ideal signatures (unforgeable without the secret key).
+   - The Merkle tree is a private table: `member(root, leaf_pk)` holds only
+     for leaves inserted by the honest epoch builder (collision resistance
+     of the hash tree; the auth path itself is abstracted away).
+   - A leaf is provisioned to the server over a private channel exactly
+     once and a server session consumes it, so each leaf signs at most one
+     transcript (the "claim before sign" rule is therefore assumed).
+   - The KDF/MAC/hash are random-oracle-like public constructors.
+   ====================================================================== *)
+
+free c: channel.                       (* public network, attacker controlled *)
+free chb: channel [private].           (* epoch builder -> server provisioning *)
+
+(* ---------- symmetric / hash primitives ---------- *)
+fun h(bitstring): bitstring.                                   (* transcript hash *)
+fun hkext(bitstring, bitstring, bitstring): bitstring.         (* HKDF-Extract    *)
+fun hkexp(bitstring, bitstring, bitstring): bitstring.         (* HKDF-Expand     *)
+fun mac(bitstring, bitstring): bitstring.                      (* HMAC            *)
+fun senc(bitstring, bitstring): bitstring.                     (* AEAD            *)
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m.
+
+(* ---------- KEM A: ML-KEM-768 (lattice) ---------- *)
+fun kapk(bitstring): bitstring.
+fun kact(bitstring, bitstring): bitstring.
+fun kass(bitstring, bitstring): bitstring.
+reduc forall sk: bitstring, r: bitstring;
+  kadec(sk, kact(kapk(sk), r)) = kass(kapk(sk), r).
+
+(* ---------- KEM B: HQC-128 (code-based) ---------- *)
+fun kbpk(bitstring): bitstring.
+fun kbct(bitstring, bitstring): bitstring.
+fun kbss(bitstring, bitstring): bitstring.
+reduc forall sk: bitstring, r: bitstring;
+  kbdec(sk, kbct(kbpk(sk), r)) = kbss(kbpk(sk), r).
+
+(* ---------- Tier 0: root signature (SLH-DSA) ---------- *)
+fun rpkof(bitstring): bitstring.
+fun rsign(bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring; rverify(rsign(m, k), rpkof(k)) = m.
+
+(* ---------- Tier 2: one-time leaf signature (WOTS+) ---------- *)
+fun lpkof(bitstring): bitstring.
+fun lsign(bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring; lverify(lsign(m, k), lpkof(k)) = m.
+
+(* ---------- Tier 1: Merkle membership (private table) ---------- *)
+table member(bitstring, bitstring).
+
+(* Clients are anonymous, so data the server sends to an attacker-run client
+   is trivially readable. The server therefore releases secS only to sessions
+   whose complete ClientHello was produced by an honest client (private table). *)
+table honestclient(bitstring).
+
+(* ---------- public constants / labels ---------- *)
+free suiteA, suiteB, none: bitstring.      (* A = ML-KEM + HQC, B = ML-KEM only *)
+free lblauth, lblhsc, lblhss, lblfinc, lblfins, lblapp, lblkc, lblks: bitstring.
+
+(* ---------- secrets whose confidentiality we query ---------- *)
+free secC, secS: bitstring [private].      (* application data, client/server *)
+
+(* ---------- events ---------- *)
+(* sn, suite, nonce_c, ek_A, ek_B, nonce_s, ct_A, ct_B, leaf_pk *)
+event ClientAccept(bitstring, bitstring, bitstring, bitstring, bitstring,
+                   bitstring, bitstring, bitstring, bitstring).
+event ServerSigned(bitstring, bitstring, bitstring, bitstring, bitstring,
+                   bitstring, bitstring, bitstring, bitstring).
+event ServerDone(bitstring).
+
+(* ======================================================================
+   Epoch builder (offline) and leaf provisioning
+   ====================================================================== *)
+
+(* honest leaf: handed to the server over the private channel *)
+let LeafHonest(eid: bitstring, root: bitstring, ecert: bitstring) =
+  new l: bitstring;
+  insert member(root, lpkof(l));
+  out(chb, (eid, root, ecert, l)).
+
+(* honest leaf whose secret leaks AFTER the session phase (forward secrecy) *)
+let LeafLeaksLater(eid: bitstring, root: bitstring, ecert: bitstring) =
+  new l: bitstring;
+  insert member(root, lpkof(l));
+  out(chb, (eid, root, ecert, l));
+  phase 1;
+  out(c, l).
+
+(* leaf stolen from the server's unused batch: attacker gets the secret *)
+let LeafStolen(eid: bitstring, root: bitstring, ecert: bitstring) =
+  new l: bitstring;
+  insert member(root, lpkof(l));
+  out(c, l).
+
+let EpochHonest(rsk: bitstring, sn: bitstring) =
+  new eid: bitstring; new root: bitstring;
+  let ecert = rsign((sn, eid, root), rsk) in
+  out(c, ecert);
+  !LeafHonest(eid, root, ecert).
+
+let EpochLeaksLater(rsk: bitstring, sn: bitstring) =
+  new eid: bitstring; new root: bitstring;
+  let ecert = rsign((sn, eid, root), rsk) in
+  out(c, ecert);
+  !LeafLeaksLater(eid, root, ecert).
+
+let EpochWithStolenLeaves(rsk: bitstring, sn: bitstring) =
+  new eid: bitstring; new root: bitstring;
+  let ecert = rsign((sn, eid, root), rsk) in
+  out(c, ecert);
+  ( !LeafHonest(eid, root, ecert) | !LeafStolen(eid, root, ecert) ).
+
+(* ======================================================================
+   Server: one session consumes one provisioned leaf
+   ====================================================================== *)
+let Server(sn: bitstring) =
+  in(chb, (eid: bitstring, root: bitstring, ecert: bitstring, l: bitstring));
+  in(c, (suite: bitstring, nc: bitstring, ek1: bitstring, ek2: bitstring));
+  if (suite = suiteA) || (suite = suiteB) then
+  new r1: bitstring; new r2: bitstring; new ns: bitstring;
+  let ctA = kact(ek1, r1) in
+  let ssA = kass(ek1, r1) in
+  let (ctB: bitstring, ssB: bitstring) =
+    if suite = suiteA then (kbct(ek2, r2), kbss(ek2, r2)) else (none, none) in
+  let h1 = h((suite, nc, ek1, ek2, ns, ctA, ctB)) in
+  let hs = hkext(ssA, ssB, suite) in
+  let khc = hkexp(hs, lblhsc, h1) in
+  let khs = hkexp(hs, lblhss, h1) in
+  let kfc = hkexp(hs, lblfinc, none) in
+  let kfs = hkexp(hs, lblfins, none) in
+  out(c, (suite, ns, ctA, ctB));
+  let lpk = lpkof(l) in
+  let sig = lsign((lblauth, suite, eid, h1), l) in
+  event ServerSigned(sn, suite, nc, ek1, ek2, ns, ctA, ctB, lpk);
+  let body = (ecert, eid, lpk, sig) in
+  let fs = mac(kfs, h((h1, body))) in
+  out(c, senc((body, fs), khs));
+  in(c, encf: bitstring);
+  let fc = sdec(encf, khc) in
+  let h2 = h((h1, body, fs)) in
+  if fc = mac(kfc, h2) then
+  let app = hkexp(hs, lblapp, h2) in
+  let kac = hkexp(app, lblkc, none) in
+  let kas = hkexp(app, lblks, none) in
+  event ServerDone(h2);
+  get honestclient((=suite, =nc, =ek1, =ek2)) in
+  out(c, senc(secS, kas));
+  in(c, d: bitstring);
+  let m = sdec(d, kac) in
+  0.
+
+(* ======================================================================
+   Client: pinned Tier-0 key, fresh ephemeral KEM keys per session
+   ====================================================================== *)
+let Client(sn: bitstring, rpk: bitstring) =
+  new skA: bitstring; new skB: bitstring; new nc: bitstring;
+  let ek1 = kapk(skA) in
+  let ek2 = kbpk(skB) in
+  insert honestclient((suiteA, nc, ek1, ek2));
+  out(c, (suiteA, nc, ek1, ek2));
+  in(c, (suite: bitstring, ns: bitstring, ctA: bitstring, ctB: bitstring));
+  if suite = suiteA then
+  let ssA = kadec(skA, ctA) in
+  let ssB = kbdec(skB, ctB) in
+  let h1 = h((suiteA, nc, ek1, ek2, ns, ctA, ctB)) in
+  let hs = hkext(ssA, ssB, suiteA) in
+  let khc = hkexp(hs, lblhsc, h1) in
+  let khs = hkexp(hs, lblhss, h1) in
+  let kfc = hkexp(hs, lblfinc, none) in
+  let kfs = hkexp(hs, lblfins, none) in
+  in(c, enc: bitstring);
+  let (body: bitstring, fs: bitstring) = sdec(enc, khs) in
+  let (ecert: bitstring, eid: bitstring, lpk: bitstring, sig: bitstring) = body in
+  let (=sn, =eid, root: bitstring) = rverify(ecert, rpk) in
+  get member(=root, =lpk) in
+  let (=lblauth, =suiteA, =eid, =h1) = lverify(sig, lpk) in
+  if fs = mac(kfs, h((h1, body))) then
+  event ClientAccept(sn, suiteA, nc, ek1, ek2, ns, ctA, ctB, lpk);
+  let h2 = h((h1, body, fs)) in
+  out(c, senc(mac(kfc, h2), khc));
+  let app = hkexp(hs, lblapp, h2) in
+  let kac = hkexp(app, lblkc, none) in
+  out(c, senc(secC, kac)).

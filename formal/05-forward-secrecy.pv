@@ -1,0 +1,22 @@
+(* Scenario 05 - forward secrecy.
+   After all sessions finish (phase 1) the attacker obtains the Tier-0 root
+   secret key AND the secret of every leaf that was used. Ephemeral KEM
+   secret keys are erased and never leaked.
+   Expected: application secrets of the completed sessions stay secret, and
+   authentication of those sessions (already finished) is unaffected. *)
+
+free sn: bitstring.
+
+query attacker(secC).
+query attacker(secS).
+
+query nc, ek1, ek2, ns, c1, c2, lp, su, name: bitstring;
+  inj-event(ClientAccept(name, su, nc, ek1, ek2, ns, c1, c2, lp)) ==>
+  inj-event(ServerSigned(name, su, nc, ek1, ek2, ns, c1, c2, lp)).
+
+process
+  new rsk: bitstring;
+  let rpk = rpkof(rsk) in
+  out(c, rpk);
+  ( !EpochLeaksLater(rsk, sn) | !Server(sn) | !Client(sn, rpk)
+  | (phase 1; out(c, rsk)) )
